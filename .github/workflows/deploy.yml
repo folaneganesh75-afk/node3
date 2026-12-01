@@ -1,4 +1,4 @@
-name: Node.js EC2 CI/CD Pipeline
+name: Node.js EC2 CI/CD Deployment
 
 on:
   push:
@@ -9,15 +9,16 @@ on:
 
 jobs:
   deploy:
-    name: Build and Deploy Node.js Application
+    name: Build and Deploy to AWS EC2
     runs-on: ubuntu-latest
 
     steps:
+
       # 1. Checkout GitHub Repository
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # 2. Setup Node.js
+      # 2. Setup Node.js on GitHub Runner
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -28,33 +29,83 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
-      # 4. Validate Application
-      - name: Validate Node.js Application
+      # 4. Validate Node.js Application
+      - name: Validate Application
         run: node --check index.js
 
-      # 5. Copy Files to AWS EC2
-      - name: Copy Application to EC2
+      # 5. Copy Application Files to EC2
+      - name: Copy Files to AWS EC2
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
           source: "index.js,package.json,package-lock.json"
           target: "/home/${{ secrets.EC2_USERNAME }}/nodejs-app"
+          timeout: 60s
+          command_timeout: 10m
 
-      # 6. Deploy Application on EC2
-      - name: Deploy Node.js Application
+      # 6. Install Node.js and npm on EC2 if Missing
+      - name: Setup Node.js on EC2
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
           script: |
             set -e
 
+            if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+
+              if [ -f /etc/os-release ]; then
+                . /etc/os-release
+              fi
+
+              if [ "$ID" = "amzn" ] && [ "${VERSION_ID%%.*}" = "2023" ]; then
+                sudo dnf install -y nodejs22 nodejs22-npm
+
+              elif [ "$ID" = "amzn" ]; then
+                curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -
+                sudo yum install -y nodejs
+
+              else
+                echo "Unsupported OS. Install Node.js 22 and npm manually."
+                exit 1
+              fi
+            fi
+
+            echo "Node.js version:"
+            node -v
+
+            echo "NPM version:"
+            npm -v
+
+            if ! command -v pm2 >/dev/null 2>&1; then
+              sudo npm install -g pm2
+            fi
+
+      # 7. Install Dependencies and Deploy Application
+      - name: Deploy and Restart Application
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          script: |
+            set -e
+
+            export PATH=/usr/local/bin:/usr/bin:/bin:$PATH
+
             cd /home/${{ secrets.EC2_USERNAME }}/nodejs-app
 
+            echo "Installing production dependencies..."
+
             npm ci --omit=dev
+
+            echo "Starting Node.js application..."
 
             if pm2 describe nodejs-app > /dev/null 2>&1; then
               pm2 restart nodejs-app --update-env
@@ -64,4 +115,8 @@ jobs:
 
             pm2 save
 
-            echo "Deployment completed successfully!"
+            echo "================================"
+            echo "DEPLOYMENT SUCCESSFUL"
+            echo "================================"
+
+            pm2 status
