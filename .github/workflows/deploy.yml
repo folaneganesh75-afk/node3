@@ -1,4 +1,3 @@
-```yaml
 name: Node.js EC2 Deployment
 
 on:
@@ -68,4 +67,3 @@ jobs:
             pm2 save
 
             echo "Deployment Successful!"
-```
