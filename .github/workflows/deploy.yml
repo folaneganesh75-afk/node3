@@ -1,0 +1,71 @@
+```yaml
+name: Node.js EC2 Deployment
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Test and Deploy to AWS EC2
+    runs-on: ubuntu-latest
+
+    steps:
+      # Checkout Code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Install Dependencies
+      - name: Install Dependencies
+        run: npm ci
+
+      # ESLint
+      - name: Run ESLint
+        run: npm run lint --if-present
+
+      # Testing
+      - name: Run Tests
+        run: npm test --if-present
+
+      # Copy Project to EC2
+      - name: Deploy Files to EC2
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "."
+          target: "/home/${{ secrets.EC2_USERNAME }}/nodejs-app"
+          rm: false
+          strip_components: 0
+
+      # Restart Node.js Application
+      - name: Start Node.js Application
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            cd /home/${{ secrets.EC2_USERNAME }}/nodejs-app
+
+            npm ci --omit=dev
+
+            pm2 delete nodejs-app || true
+
+            pm2 start server.js --name nodejs-app
+
+            pm2 save
+
+            echo "Deployment Successful!"
+```
