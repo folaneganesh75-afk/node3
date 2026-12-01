@@ -1,5 +1,5 @@
 ```yaml
-name: Node.js EC2 Deployment
+name: Node.js EC2 CI/CD Pipeline
 
 on:
   push:
@@ -10,12 +10,12 @@ on:
 
 jobs:
   deploy:
-    name: Test and Deploy to AWS EC2
+    name: Build and Deploy Node.js Application
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout Code
-      - name: Checkout Repository
+      # 1. Checkout GitHub Repository
+      - name: Checkout Code
         uses: actions/checkout@v4
 
       # 2. Setup Node.js
@@ -29,13 +29,12 @@ jobs:
       - name: Install Dependencies
         run: npm install
 
-      # 4. Run Tests
-      - name: Run Tests
-        run: |
-          echo "No test cases configured. Skipping tests."
+      # 4. Validate Application
+      - name: Validate Node.js Application
+        run: node --check index.js
 
-      # 5. Deploy Files to EC2
-      - name: Copy Files to EC2
+      # 5. Copy Files to AWS EC2
+      - name: Copy Application to EC2
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -44,23 +43,27 @@ jobs:
           source: "index.js,package.json,package-lock.json"
           target: "/home/${{ secrets.EC2_USERNAME }}/nodejs-app"
 
-      # 6. Install Dependencies and Restart Application
-      - name: Deploy and Restart Application
+      # 6. Deploy Application on EC2
+      - name: Deploy Node.js Application
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
+            set -e
+
             cd /home/${{ secrets.EC2_USERNAME }}/nodejs-app
 
-            npm install --omit=dev
+            npm ci --omit=dev
 
-            pm2 delete nodejs-app || true
-
-            pm2 start index.js --name nodejs-app
+            if pm2 describe nodejs-app > /dev/null 2>&1; then
+              pm2 restart nodejs-app --update-env
+            else
+              pm2 start index.js --name nodejs-app
+            fi
 
             pm2 save
 
-            echo "Node.js Application Deployed Successfully!"
+            echo "Deployment completed successfully!"
 ```
